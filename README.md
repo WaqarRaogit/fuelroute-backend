@@ -54,9 +54,30 @@ curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
 | Latitude and longitude | `41.88,-87.63` | 0 |
 | Street address | `350 5th Ave, New York, NY 10118` | 1 |
 
+### Optional starting fuel
+
+```
+GET /api/route/?start=Chicago, IL&finish=Dallas, TX&starting_fuel_gallons=10
+```
+
+`starting_fuel_gallons` is the fuel already in the tank, from 0 to 50.
+
+| | Not provided | Provided |
+| --- | --- | --- |
+| Fuel at departure | Just enough to reach the first stop | What you sent |
+| Its cost | Included, at that stop's price | Not included |
+| First stop | Cheapest in the first 25 miles, else the first one along | Any station the fuel can reach |
+| `total_gallons` | All fuel used | Only fuel bought |
+
+Both modes choose from the same stations: the corridor width depends on the
+route, not on the starting fuel. If the fuel cannot reach the first station, the API returns `no_fuel_plan`. A
+trip shorter than the fuel covers needs no stops. An invalid value returns
+`invalid_input`. The map page has an optional field for it.
+
 ### Example response
 
-Shortened: one of three stops and two route points are shown.
+For `starting_fuel_gallons=10`, shortened: one of 3 stops and two route
+points are shown.
 
 ```json
 {
@@ -65,44 +86,39 @@ Shortened: one of three stops and two route points are shown.
   "distance_miles": 967.2,
   "duration_hours": 17.2,
   "vehicle": {"range_miles": 500, "mpg": 10},
+  "starting_fuel_gallons": 10.0,
+  "starting_fuel_assumption": "Provided by the caller as already in the tank. Its cost is not included in total_fuel_cost.",
   "starting_fuel": {
-    "miles": 22.0,
-    "gallons": 2.2,
-    "price_per_gallon": 3.149,
-    "cost": 6.94,
-    "priced_at_station_id": 70108
+    "provided": true,
+    "miles": 100.0,
+    "gallons": 10.0,
+    "price_per_gallon": null,
+    "cost": 0.0,
+    "priced_at_station_id": null
   },
   "fuel_stops": [
     {
       "order": 1,
-      "station_id": 70108,
-      "name": "RICKY ROCKETS FUEL CENTER",
-      "address": "SR-50 & SR-83",
-      "city": "Midlothian",
+      "station_id": 5422,
+      "name": "K AND H TRUCK PLAZA",
+      "address": "I-57, EXIT 283 & US-24",
+      "city": "Gilman",
       "state": "IL",
-      "latitude": 41.635,
-      "longitude": -87.7362,
-      "route_mile": 22.0,
-      "distance_from_route_miles": 2.6,
-      "price_per_gallon": 3.149,
-      "gallons": 29.6,
-      "cost": 93.21
+      "latitude": 40.768,
+      "longitude": -87.9933,
+      "route_mile": 86.1,
+      "distance_from_route_miles": 0.7,
+      "price_per_gallon": 3.129,
+      "gallons": 21.8,
+      "cost": 68.22
     }
   ],
-  "total_gallons": 96.72,
-  "total_fuel_cost": 291.86,
+  "total_gallons": 86.72,
+  "total_fuel_cost": 259.93,
   "currency": "USD",
-  "route": {
-    "type": "LineString",
-    "coordinates": [[-87.6779, 41.84994], [-87.6617, 41.85242]]
-  },
-  "meta": {
-    "external_api_calls": 1,
-    "route_from_cache": false,
-    "stop_inconvenience_cost": 5.0,
-    "notes": ["..."]
-  },
-  "map_url": "http://127.0.0.1:8000/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX"
+  "route": {"type": "LineString", "coordinates": [[-87.6779, 41.84994], [-87.6617, 41.85242]]},
+  "meta": {"external_api_calls": 1, "route_from_cache": false, "stop_inconvenience_cost": 5.0, "notes": ["..."]},
+  "map_url": "http://127.0.0.1:8000/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX&starting_fuel_gallons=10.0"
 }
 ```
 
@@ -119,11 +135,11 @@ Errors from `/api/route/` all have the same shape:
 
 | Status | Error code | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_input` | `start` or `finish` is missing or too long |
+| 400 | `invalid_input` | `start` or `finish` is missing or too long, or `starting_fuel_gallons` is not 0 to 50 |
 | 400 | `location_not_found` | Unknown or non-US location |
 | 405 | `method_not_allowed` | Only GET is supported |
 | 422 | `no_route` | No road route, for example Hawaii to Texas |
-| 422 | `no_fuel_plan` | No station within range along the route |
+| 422 | `no_fuel_plan` | No station within range, or starting fuel too low |
 | 502 | `external_service_error` | OSRM or Nominatim failed |
 | 503 | `stations_not_loaded` | `load_stations` has not been run |
 | 504 | `external_service_timeout` | OSRM or Nominatim took more than 15 seconds |
@@ -153,7 +169,7 @@ geocoded per station during a request.
 ### How the optimizer works
 
 1. **Which stations count.** Only stations within 10 miles of the route, widening
-   to 25 miles if no plan is possible. None outside that corridor is ever used.
+   to 25 miles only if the route has no workable plan within 10. None outside that corridor is ever used.
 2. **Where to stop.** Moving from start to finish, it keeps the cheapest cost for
    every possible tank level. At each station it compares buying with not buying,
    so it can fill up where fuel is cheap and buy less, or nothing, further on.
@@ -172,25 +188,32 @@ geocoded per station during a request.
 
 Routes are cached for 24 hours and addresses for 30 days, in files under
 `.cache/`. `meta.external_api_calls` shows the count for each response. A "no
-route" answer is not cached.
+road route" answer is cached for 24 hours too. Timeouts and service errors are
+not cached.
 
 To use another routing provider, write a function in `services/routing.py` that
 returns the same three values as `fetch_from_osrm()` and set `PROVIDER` to it.
 
 ## Assumptions
 
+- **Starting fuel:** the assignment did not specify it. By default the vehicle
+  starts with just enough fuel to reach the first stop: the cheapest station in
+  the first 25 miles of the route, or else the first one further along. That fuel
+  is priced at that station and included in `total_fuel_cost`.
+- The optional `starting_fuel_gallons` gives stricter modeling: the tank starts
+  with that amount, and only fuel bought on the way is costed.
+- Every stop is a real station inside the route corridor and reports its
+  position along the route as `route_mile`.
+- Station coordinates are city-level approximations. A station in the start city
+  can therefore show `route_mile` 0.
+- Detour fuel is not costed. The distance from the route is reported as
+  `distance_from_route_miles`.
+- The $5 stop penalty is used only for optimization and is not included in
+  `total_fuel_cost`.
 - Prices are US dollars per gallon, taken from the CSV.
-- Station coordinates are city-level approximations.
-- **Starting fuel:** the trip pays for every gallon it burns. The first stop is
-  the cheapest station in the first 25 miles of the route, or else the first one
-  further along. The tank starts with just enough fuel to reach it. That fuel is
-  priced at the same station, returned as `starting_fuel` and included in the
-  totals.
 - The vehicle may arrive with an empty tank.
-- One mile of range is held back for rounding, so a single leg is at most 499
-  miles.
-- The drive from the route to a station is reported as
-  `distance_from_route_miles`, but its fuel is not added to the cost.
+- One mile of range is held back for rounding, so a single leg between stops is
+  at most 499 miles.
 
 ## Limitations
 
@@ -212,7 +235,7 @@ returns the same three values as `fetch_from_osrm()` and set `PROVIDER` to it.
 
 - Exact station coordinates, and the detour fuel added to the cost.
 - A country border check for coordinates.
-- Caching "no route" answers and limiting Nominatim to one call per second.
+- Limiting Nominatim to one call per second.
 - A self-hosted or paid routing provider with truck profiles.
 
 ## Tests

@@ -54,19 +54,27 @@ class Purchase:
         return self.gallons * self.candidate.price
 
 
-def optimize(candidates, trip_miles, range_miles, mpg, stop_cost):
+def optimize(
+    candidates, trip_miles, range_miles, mpg, stop_cost, start_fuel_miles=None
+):
     """
     Return the list of Purchases for a trip.
 
-    The vehicle starts with an empty tank, so one candidate must be at mile 0.
-    It may arrive at the finish empty.
+    Without start_fuel_miles the tank starts empty, so one candidate must be at
+    mile 0. With it, the tank starts with that many miles of fuel, which costs
+    nothing, and the first candidate must be within that distance.
+    The vehicle may arrive at the finish empty.
     """
     candidates = sorted(candidates, key=lambda c: c.route_mile)
-    stops = choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost)
-    return plan_purchases(stops, trip_miles, range_miles, mpg)
+    stops = choose_stops(
+        candidates, trip_miles, range_miles, mpg, stop_cost, start_fuel_miles
+    )
+    return plan_purchases(stops, trip_miles, range_miles, mpg, start_fuel_miles)
 
 
-def choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost):
+def choose_stops(
+    candidates, trip_miles, range_miles, mpg, stop_cost, start_fuel_miles=None
+):
     """
     Decide where to stop, using dynamic programming.
 
@@ -86,7 +94,14 @@ def choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost):
     positions = [round(c.route_mile) for c in candidates] + [round(trip_miles)]
 
     cost = np.full(tank + 1, np.inf)
-    cost[0] = 0.0  # start with an empty tank
+    if start_fuel_miles is None:
+        cost[0] = 0.0  # start with an empty tank
+    else:
+        if candidates[0].route_mile > start_fuel_miles:  # exact miles
+            raise NoFeasiblePlan("Starting fuel does not reach the first station.")
+        # The tank level on reaching the first station. Nothing is paid yet.
+        level = round(start_fuel_miles) - positions[0]
+        cost[min(max(level, 0), tank)] = 0.0
     bought_from = []  # for each station: the tank level before buying
 
     for i, candidate in enumerate(candidates):
@@ -111,6 +126,14 @@ def choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost):
         if gap <= tank:
             after[: tank + 1 - gap] = cost[gap:]
         cost = after
+
+        # A cost of zero means nothing has been bought yet. That is only possible
+        # while the starting fuel really reaches, using exact miles.
+        if start_fuel_miles is not None:
+            ahead = candidates[i + 1 : i + 2]
+            if (ahead[0].route_mile if ahead else trip_miles) > start_fuel_miles:
+                cost[cost == 0] = np.inf
+
         if not np.isfinite(cost).any():
             raise gap_error(range_miles, candidate.route_mile)
 
@@ -126,7 +149,7 @@ def choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost):
     return stops[::-1]
 
 
-def plan_purchases(stops, trip_miles, range_miles, mpg):
+def plan_purchases(stops, trip_miles, range_miles, mpg, start_fuel_miles=None):
     """
     Decide how much to buy at each chosen stop.
 
@@ -136,6 +159,8 @@ def plan_purchases(stops, trip_miles, range_miles, mpg):
     """
     purchases = []
     fuel = 0.0  # miles of fuel in the tank
+    if start_fuel_miles is not None and stops:
+        fuel = start_fuel_miles - stops[0].route_mile  # left on arrival
     for i, stop in enumerate(stops):
         target = trip_miles  # the finish counts as "free fuel"
         for later in stops[i + 1 :]:

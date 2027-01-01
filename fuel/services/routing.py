@@ -17,6 +17,8 @@ from .geo import miles_between
 from .http import get_json
 
 METERS_PER_MILE = 1609.344
+NO_ROUTE = "no_route"  # cached in place of a route
+NO_ROUTE_MESSAGE = "There is no driving route between these locations."
 
 
 @dataclass(frozen=True)
@@ -35,10 +37,17 @@ def get_route(start, finish):
         f"{finish.latitude:.4f},{finish.longitude:.4f}"
     )
     saved = cache.get(key)
+    if saved == NO_ROUTE:
+        raise NoRouteFound(NO_ROUTE_MESSAGE)
     if saved:
         return Route(*saved, external_calls=0)
 
-    meters, seconds, line = PROVIDER(start, finish)
+    try:
+        meters, seconds, line = PROVIDER(start, finish)
+    except NoRouteFound:
+        # Timeouts and service errors are not cached, so they can be retried.
+        cache.set(key, NO_ROUTE, settings.ROUTE_CACHE_SECONDS)
+        raise
     distance_miles = meters / METERS_PER_MILE
     points, miles = _thin_line(np.array(line), distance_miles)
     values = (distance_miles, seconds / 3600, points, miles)
@@ -64,7 +73,7 @@ def fetch_from_osrm(start, finish):
     )
     code = data.get("code") if isinstance(data, dict) else None
     if code in ("NoRoute", "NoSegment"):
-        raise NoRouteFound("There is no driving route between these locations.")
+        raise NoRouteFound(NO_ROUTE_MESSAGE)
     if code != "Ok":
         raise ExternalServiceError("The routing service (OSRM) rejected the request.")
     try:

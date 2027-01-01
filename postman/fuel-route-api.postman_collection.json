@@ -170,6 +170,99 @@
           ]
         }
       }
+    },
+    {
+      "name": "7. Starting fuel: 10 gallons",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/route/?start=Chicago%2C%20IL&finish=Dallas%2C%20TX&starting_fuel_gallons=10",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ],
+          "query": [
+            {
+              "key": "start",
+              "value": "Chicago, IL"
+            },
+            {
+              "key": "finish",
+              "value": "Dallas, TX"
+            },
+            {
+              "key": "starting_fuel_gallons",
+              "value": "10"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Error: starting fuel too low",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/route/?start=Port%20Angeles%2C%20WA&finish=Miami%2C%20FL&starting_fuel_gallons=5",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ],
+          "query": [
+            {
+              "key": "start",
+              "value": "Port Angeles, WA"
+            },
+            {
+              "key": "finish",
+              "value": "Miami, FL"
+            },
+            {
+              "key": "starting_fuel_gallons",
+              "value": "5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "9. Error: starting fuel above tank size",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/route/?start=Chicago%2C%20IL&finish=Dallas%2C%20TX&starting_fuel_gallons=60",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ],
+          "query": [
+            {
+              "key": "start",
+              "value": "Chicago, IL"
+            },
+            {
+              "key": "finish",
+              "value": "Dallas, TX"
+            },
+            {
+              "key": "starting_fuel_gallons",
+              "value": "60"
+            }
+          ]
+        }
+      }
     }
   ]
 }

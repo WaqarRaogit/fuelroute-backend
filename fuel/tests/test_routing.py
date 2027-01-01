@@ -39,6 +39,20 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(get_route(START, FINISH).external_calls, 0)
         self.assertEqual(call.call_count, 1)
 
+    def test_no_route_is_cached(self, call):
+        call.return_value = FakeResponse({"code": "NoRoute"}, 400)
+        for _ in range(2):
+            with self.assertRaises(NoRouteFound):
+                get_route(START, FINISH)
+        self.assertEqual(call.call_count, 1)
+
+    def test_temporary_failures_are_not_cached(self, call):
+        call.side_effect = requests.Timeout()
+        for _ in range(2):
+            with self.assertRaises(ExternalServiceTimeout):
+                get_route(START, FINISH)
+        self.assertEqual(call.call_count, 2)
+
     def test_failures(self, call):
         cases = [
             (requests.Timeout(), ExternalServiceTimeout),
@@ -54,6 +68,7 @@ class RoutingTests(SimpleTestCase):
         ]
         for reply, error in cases:
             with self.subTest(reply=getattr(reply, "data", reply)):
+                cache.clear()
                 call.side_effect = [reply]
                 with self.assertRaises(error):
                     get_route(START, FINISH)

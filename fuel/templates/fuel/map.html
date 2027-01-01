@@ -110,6 +110,9 @@
       <input id="start" name="start" value="{{ start }}" placeholder="Chicago, IL" required>
       <label for="finish">Finish</label>
       <input id="finish" name="finish" value="{{ finish }}" placeholder="Dallas, TX" required>
+      <label for="fuel">Starting fuel (gallons, optional)</label>
+      <input id="fuel" name="starting_fuel_gallons" type="number" min="0" max="50" step="any"
+             value="{{ starting_fuel_gallons }}" placeholder="Leave empty for default assumption">
       <button id="submit">Plan trip</button>
     </form>
 
@@ -127,7 +130,12 @@
       </dl>
 
       <h2>Fuel stops</h2>
-      {% if plan.starting_fuel.gallons %}
+      {% if plan.starting_fuel.provided %}
+        <p class="note start-fuel">
+          Starts with {{ plan.starting_fuel.gallons|floatformat:2 }} gal already in the tank.
+          Its cost is not included, and total gallons counts only fuel bought.
+        </p>
+      {% elif plan.starting_fuel.gallons %}
         <p class="note start-fuel">
           Assumes {{ plan.starting_fuel.gallons|floatformat:2 }} gal in the tank at the start, enough to drive
           {{ plan.starting_fuel.miles|floatformat:"0g" }} mi to stop 1. Priced at stop 1's rate

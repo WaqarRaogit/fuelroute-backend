@@ -10,6 +10,7 @@ from .services.errors import TripError
 from .services.planner import plan_trip
 
 INPUT_HELP = "Send both 'start' and 'finish', each up to 200 characters."
+FUEL_HELP = "starting_fuel_gallons must be a number from 0 to 50."
 
 
 class RouteView(APIView):
@@ -18,9 +19,9 @@ class RouteView(APIView):
     def get(self, request):
         trip = TripSerializer(data=request.query_params)
         if not trip.is_valid():
-            return _error(400, "invalid_input", INPUT_HELP)
+            return _error(400, "invalid_input", _input_help(trip))
         try:
-            plan = plan_trip(*trip.locations)
+            plan = plan_trip(*trip.trip)
         except TripError as error:
             return _error(error.status, error.code, str(error))
 
@@ -35,21 +36,31 @@ class RouteView(APIView):
 
 def map_view(request):
     """GET /map/?start=...&finish=...  The same plan, drawn on a map."""
+    query = request.GET.copy()
+    # The form sends an empty field when no starting fuel is wanted.
+    if not query.get("starting_fuel_gallons", "").strip():
+        query.pop("starting_fuel_gallons", None)
     context = {
-        "start": request.GET.get("start", ""),
-        "finish": request.GET.get("finish", ""),
+        "start": query.get("start", ""),
+        "finish": query.get("finish", ""),
+        "starting_fuel_gallons": query.get("starting_fuel_gallons", ""),
     }
     status = 200
     if context["start"] or context["finish"]:
-        trip = TripSerializer(data=request.GET)
+        trip = TripSerializer(data=query)
         if trip.is_valid():
             try:
-                context["plan"] = plan_trip(*trip.locations)
+                context["plan"] = plan_trip(*trip.trip)
             except TripError as error:
                 context["error"], status = str(error), error.status
         else:
-            context["error"], status = INPUT_HELP, 400
+            context["error"], status = _input_help(trip), 400
     return render(request, "fuel/map.html", context, status=status)
+
+
+def _input_help(trip):
+    only_fuel = set(trip.errors) == {"starting_fuel_gallons"}
+    return FUEL_HELP if only_fuel else INPUT_HELP
 
 
 def _error(status, code, message):

@@ -11,18 +11,24 @@ from .routing import get_route
 from .stations import find_candidates
 
 
-def plan_trip(start_text, finish_text):
+def plan_trip(start_text, finish_text, starting_fuel_gallons=None):
     """Return everything the API and the map page need, as a plain dictionary."""
     start = resolve(start_text)
     finish = resolve(finish_text)
     route = get_route(start, finish)
-    # A trip of no length burns no fuel, so it needs no station.
-    if route.distance_miles < 0.05:
-        starting, purchases = None, []
+    purchases, starting = [], None
+    if starting_fuel_gallons is None:
+        # A trip of no length burns no fuel, so it needs no station.
+        if route.distance_miles >= 0.05:
+            first, purchases = _choose_fuel_stops(route)
+            starting = Purchase(first, first.route_mile / settings.VEHICLE_MPG)
+        bought = ([starting] if starting else []) + purchases
     else:
-        first, purchases = _choose_fuel_stops(route)
-        starting = Purchase(first, first.route_mile / settings.VEHICLE_MPG)
-    bought = ([starting] if starting else []) + purchases
+        # The caller's fuel is already paid for, so it is not in the totals.
+        start_miles = starting_fuel_gallons * settings.VEHICLE_MPG
+        if route.distance_miles - start_miles >= 0.05:
+            _, purchases = _choose_fuel_stops(route, start_miles)
+        bought = purchases
 
     return {
         "start": _describe_location(start),
@@ -33,7 +39,7 @@ def plan_trip(start_text, finish_text):
             "range_miles": settings.VEHICLE_RANGE_MILES,
             "mpg": settings.VEHICLE_MPG,
         },
-        "starting_fuel": _describe_starting_fuel(starting),
+        **_describe_starting_fuel(starting, starting_fuel_gallons),
         "fuel_stops": [
             _describe_stop(number, purchase)
             for number, purchase in enumerate(purchases, start=1)
@@ -64,28 +70,40 @@ def plan_trip(start_text, finish_text):
     }
 
 
-def _choose_fuel_stops(route):
-    """Try the normal search width first, then a wider one if there is a gap."""
+def _choose_fuel_stops(route, start_miles=None):
+    """
+    Pick the corridor width, then plan the stops inside it.
+
+    The width depends only on the route and the stations, never on the starting
+    fuel, so both modes choose from the same stations. It is the first width for
+    which the default plan works.
+
+    Returns (first station or None, purchases).
+    """
     for width in settings.SEARCH_WIDTHS_MILES:
+        candidates = find_candidates(route, width)
         try:
-            return _plan_within(route, width)
+            default_plan = _plan_default(route, candidates, width)
         except NoFeasiblePlan as error:
             reason = str(error)
+            continue
+        if start_miles is None:
+            return default_plan
+        return None, _plan_with_fuel(route, candidates, start_miles)
     raise NoFuelPlan(reason)
 
 
-def _plan_within(route, width):
+def _plan_default(route, candidates, width):
     """
-    Plan the trip using only stations within `width` miles of the route.
+    No starting fuel was given: choose the first stop and plan from there.
 
-    Returns the first station and the purchases. The vehicle starts with just
-    enough fuel to reach that station, so the optimizer plans from there.
+    The first stop is the cheapest station in the first START_WINDOW_MILES of the
+    route, or else the first station further along. The vehicle starts with just
+    enough fuel to reach it.
     """
-    candidates = find_candidates(route, width)
     if not candidates:
         raise NoFeasiblePlan(f"No fuel station is within {width} miles of the route.")
 
-    # The cheapest station near the start, or else the first one along the route.
     near = [c for c in candidates if c.route_mile <= settings.START_WINDOW_MILES]
     if near:
         first = min(near, key=lambda c: (c.price, c.route_mile))
@@ -100,16 +118,13 @@ def _plan_within(route, width):
     # The optimizer expects its first station at mile 0, so measure from there.
     offset = first.route_mile
     try:
-        purchases = optimize(
+        purchases = _optimize(
             [
                 replace(c, route_mile=c.route_mile - offset)
                 for c in candidates
                 if c.route_mile >= offset
             ],
-            trip_miles=route.distance_miles - offset,
-            range_miles=settings.VEHICLE_RANGE_MILES,
-            mpg=settings.VEHICLE_MPG,
-            stop_cost=settings.STOP_INCONVENIENCE_COST,
+            route.distance_miles - offset,
         )
     except NoFeasiblePlan as error:
         if error.after_mile is None:
@@ -127,6 +142,32 @@ def _plan_within(route, width):
     ]
 
 
+def _plan_with_fuel(route, candidates, start_miles):
+    """The caller's fuel must reach a station. The optimizer chooses which."""
+    first_mile = min(c.route_mile for c in candidates)
+    if first_mile > start_miles:
+        raise NoFuelPlan(
+            f"Starting fuel is insufficient to reach the first fuel station. "
+            f"It covers {start_miles:.0f} miles, and the first station is at "
+            f"mile {first_mile:.1f} of the route."
+        )
+    try:
+        return _optimize(candidates, route.distance_miles, start_miles)
+    except NoFeasiblePlan as error:
+        raise NoFuelPlan(str(error)) from error
+
+
+def _optimize(candidates, trip_miles, start_miles=None):
+    return optimize(
+        candidates,
+        trip_miles=trip_miles,
+        range_miles=settings.VEHICLE_RANGE_MILES,
+        mpg=settings.VEHICLE_MPG,
+        stop_cost=settings.STOP_INCONVENIENCE_COST,
+        start_fuel_miles=start_miles,
+    )
+
+
 def _describe_location(location):
     return {
         "query": location.query,
@@ -135,23 +176,40 @@ def _describe_location(location):
     }
 
 
-def _describe_starting_fuel(purchase):
-    """The fuel that must be in the tank at departure to reach the first station."""
-    if purchase is None:
-        return {
-            "miles": 0.0,
-            "gallons": 0.0,
-            "price_per_gallon": None,
-            "cost": 0.0,
-            "priced_at_station_id": None,
-        }
-    station = purchase.candidate.station.station
+def _describe_starting_fuel(purchase, provided_gallons):
+    """
+    The fuel in the tank at departure.
+
+    purchase is the assumed fuel bought to reach the first station, if any.
+    provided_gallons is the caller's starting_fuel_gallons, if they sent it.
+    """
+    station = purchase.candidate.station.station if purchase else None
+    if provided_gallons is not None:
+        gallons, cost = provided_gallons, 0.0
+        miles = gallons * settings.VEHICLE_MPG
+        assumption = (
+            "Provided by the caller as already in the tank. Its cost is not "
+            "included in total_fuel_cost."
+        )
+    else:
+        gallons = purchase.gallons if purchase else 0.0
+        cost = purchase.cost if purchase else 0.0
+        miles = purchase.candidate.route_mile if purchase else 0.0
+        assumption = (
+            "Not provided: just enough to reach the first fuel stop, priced at "
+            "that stop and included in total_fuel_cost."
+        )
     return {
-        "miles": round(purchase.candidate.route_mile, 1),
-        "gallons": round(purchase.gallons, 2),
-        "price_per_gallon": round(station.price, 3),
-        "cost": round(purchase.cost, 2),
-        "priced_at_station_id": station.opis_id,
+        "starting_fuel_gallons": round(gallons, 2),
+        "starting_fuel_assumption": assumption,
+        "starting_fuel": {
+            "provided": provided_gallons is not None,
+            "miles": round(miles, 1),
+            "gallons": round(gallons, 2),
+            "price_per_gallon": round(station.price, 3) if station else None,
+            "cost": round(cost, 2),
+            "priced_at_station_id": station.opis_id if station else None,
+        },
     }
 
 

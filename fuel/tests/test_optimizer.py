@@ -64,13 +64,15 @@ class BruteForceComparisonTests(SimpleTestCase):
 
     RANGE = 100
 
-    def cheapest_by_brute_force(self, stations, trip, stop_cost):
+    def cheapest_by_brute_force(self, stations, trip, stop_cost, free_miles=None):
         best = float("inf")
         for size in range(1, len(stations) + 1):
             for stops in itertools.combinations(stations, size):
                 total = stop_cost * size
                 # Each mile uses the cheapest fuel bought within range behind it.
                 for mile in range(trip):
+                    if free_miles is not None and mile < free_miles:
+                        continue  # driven on the starting fuel
                     prices = [p for at, p in stops if mile - self.RANGE < at <= mile]
                     total += min(prices, default=float("inf")) / 10
                 best = min(best, total)
@@ -135,3 +137,47 @@ class VehicleLimitTests(SimpleTestCase):
         self.assertEqual(run([(0, 3.0)], 499), [(0, 49.9)])
         with self.assertRaises(NoFeasiblePlan):
             run([(0, 3.0)], 500)
+
+
+class StartingFuelTests(SimpleTestCase):
+    def plan(self, stations, trip, start_fuel_miles, stop_cost=0.0):
+        candidates = [Candidate(mile, price) for mile, price in stations]
+        purchases = optimize(candidates, trip, 500, 10, stop_cost, start_fuel_miles)
+        return [(p.candidate.route_mile, round(p.gallons, 2)) for p in purchases]
+
+    def test_only_the_missing_fuel_is_bought(self):
+        self.assertEqual(self.plan([(50, 3.0)], 300, 100), [(50, 20.0)])
+
+    def test_can_drive_past_a_station_on_the_starting_fuel(self):
+        self.assertEqual(self.plan([(10, 5.0), (150, 3.0)], 400, 200), [(150, 20.0)])
+
+    def test_cannot_reach_a_station_just_beyond_the_fuel(self):
+        with self.assertRaises(NoFeasiblePlan):
+            self.plan([(100.4, 3.0)], 300, 100)
+
+    def test_matches_brute_force(self):
+        random.seed(5)
+        brute = BruteForceComparisonTests()
+        compared = 0
+        for _ in range(150):
+            trip, fuel = random.randint(120, 350), random.randint(1, 100)
+            stations = sorted(
+                (random.randint(0, trip), random.uniform(2.5, 5)) for _ in range(6)
+            )
+            if stations[0][0] > fuel or trip <= fuel:
+                continue
+            stop_cost = random.choice([0, 1, 5])
+            expected = brute.cheapest_by_brute_force(
+                stations, trip, stop_cost, free_miles=fuel
+            )
+            candidates = [Candidate(mile, price) for mile, price in stations]
+            try:
+                stops = choose_stops(candidates, trip, 101, 10, stop_cost, fuel)
+            except NoFeasiblePlan:
+                self.assertEqual(expected, float("inf"))
+                continue
+            purchases = plan_purchases(stops, trip, 100, 10, fuel)
+            actual = sum(p.cost for p in purchases) + stop_cost * len(purchases)
+            self.assertAlmostEqual(actual, expected, places=6)
+            compared += 1
+        self.assertGreater(compared, 40)

@@ -329,3 +329,191 @@ class ApiBehaviourTests(TestCase):
             self.assert_error(
                 self.get("Chicago, IL", "41.85,-101.28"), 503, "stations_not_loaded"
             )
+
+
+@override_settings(CACHES=LOCAL_CACHE)
+@patch("fuel.services.http.requests.get", side_effect=straight_route)
+class StartingFuelApiTests(TestCase):
+    """A 700 mile road with stations at about mile 50 and mile 300."""
+
+    def setUp(self):
+        cache.clear()
+        stations._all_stations.cache_clear()
+        self.addCleanup(stations._all_stations.cache_clear)
+        add_station(1, 41.85, -88.65, 3.0)
+        add_station(2, 41.85, -93.51, 3.5)
+
+    def get(self, fuel=None):
+        query = {"start": "Chicago, IL", "finish": "41.85,-101.28"}
+        if fuel is not None:
+            query["starting_fuel_gallons"] = fuel
+        return self.client.get("/api/route/", query)
+
+    def test_default_assumes_just_enough_to_reach_the_first_stop(self, call):
+        data = self.get().json()
+        first = data["fuel_stops"][0]
+
+        self.assertFalse(data["starting_fuel"]["provided"])
+        self.assertAlmostEqual(
+            data["starting_fuel_gallons"], first["route_mile"] / 10, places=1
+        )
+        self.assertAlmostEqual(data["total_gallons"], 70, places=1)
+        self.assertIn("included in total_fuel_cost", data["starting_fuel_assumption"])
+
+    def test_provided_fuel_reduces_what_is_bought(self, call):
+        default = self.get().json()
+        data = self.get("20").json()
+
+        self.assertEqual(data["starting_fuel_gallons"], 20)
+        self.assertEqual(data["starting_fuel"]["cost"], 0)
+        self.assertAlmostEqual(data["total_gallons"], 50, places=1)
+        self.assertLess(data["total_fuel_cost"], default["total_fuel_cost"])
+        self.assertAlmostEqual(
+            data["total_fuel_cost"],
+            sum(s["cost"] for s in data["fuel_stops"]),
+            places=1,
+        )
+        self.assertIn("starting_fuel_gallons=20", data["map_url"])
+        self.assertEqual(call.call_count, 1)  # fuel does not change the route
+
+    def test_too_little_fuel_is_a_422(self, call):
+        for fuel in ["0", "3"]:
+            with self.subTest(fuel=fuel):
+                response = self.get(fuel)
+                self.assertEqual(response.status_code, 422)
+                error = response.json()["error"]
+                self.assertEqual(error["code"], "no_fuel_plan")
+                self.assertIn("insufficient to reach the first", error["message"])
+
+    def test_invalid_values_are_a_400(self, call):
+        for fuel in ["-1", "50.1", "abc", "", "nan", "inf"]:
+            with self.subTest(fuel=fuel):
+                response = self.get(fuel)
+                self.assertEqual(response.status_code, 400)
+                error = response.json()["error"]
+                self.assertEqual(error["code"], "invalid_input")
+                self.assertIn("from 0 to 50", error["message"])
+        call.assert_not_called()
+
+    def test_map_page_explains_provided_fuel(self, call):
+        page = self.client.get(
+            "/map/",
+            {"start": "Chicago, IL", "finish": "41.85,-101.28",
+             "starting_fuel_gallons": "20"},
+        )  # fmt: skip
+        self.assertContains(page, "already in the tank")
+
+
+# The Puget Sound road, carried on from Spokane to Miami.
+ROAD_TO_MIAMI = PUGET_SOUND_ROAD + [
+    (45.78, -108.50),  # Billings
+    (41.26, -95.93),  # Omaha
+    (38.63, -90.20),  # Saint Louis
+    (33.75, -84.39),  # Atlanta
+    (25.775, -80.21),  # Miami
+]
+
+
+def road_to_miami(*args, **kwargs):
+    points = []
+    for (lat1, lng1), (lat2, lng2) in zip(ROAD_TO_MIAMI, ROAD_TO_MIAMI[1:]):
+        for i in range(600):
+            points.append(
+                (lat1 + (lat2 - lat1) * i / 600, lng1 + (lng2 - lng1) * i / 600)
+            )
+    points.append(ROAD_TO_MIAMI[-1])
+    return osrm_reply(points, 3456)
+
+
+@override_settings(CACHES=LOCAL_CACHE)
+class PortAngelesToMiamiTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        stations._all_stations.cache_clear()
+        self.addCleanup(stations._all_stations.cache_clear)
+
+    @patch("fuel.services.http.requests.get", side_effect=road_to_miami)
+    def test_first_stop_is_not_marysville_at_mile_zero(self, call):
+        add_station(1, 48.0811, -122.1771, 2.00)  # Marysville, off the route
+        # A station at every waypoint after Olympia, and one between long gaps.
+        places = ROAD_TO_MIAMI[4:]
+        for (lat1, lng1), (lat2, lng2) in zip(places, places[1:]):
+            for part in (0, 1, 2):
+                opis_id = FuelStation.objects.count() + 1
+                add_station(
+                    opis_id,
+                    lat1 + (lat2 - lat1) * part / 3,
+                    lng1 + (lng2 - lng1) * part / 3,
+                )
+
+        data = self.client.get(
+            "/api/route/", {"start": "Port Angeles, WA", "finish": "Miami, FL"}
+        ).json()
+        first = data["fuel_stops"][0]
+
+        self.assertNotIn(1, [s["station_id"] for s in data["fuel_stops"]])
+        self.assertEqual(first["station_id"], 2)  # the first one along the route
+        self.assertGreater(first["route_mile"], 50)
+        for stop in data["fuel_stops"]:
+            self.assertLessEqual(stop["distance_from_route_miles"], 10)
+
+
+@override_settings(CACHES=LOCAL_CACHE)
+@patch("fuel.services.http.requests.get", side_effect=straight_route)
+class FirstStopTests(TestCase):
+    """The same 700 mile road. One mile is about 0.0194 degrees of longitude."""
+
+    def setUp(self):
+        cache.clear()
+        stations._all_stations.cache_clear()
+        self.addCleanup(stations._all_stations.cache_clear)
+
+    def get(self, **extra):
+        query = {"start": "Chicago, IL", "finish": "41.85,-101.28", **extra}
+        return self.client.get("/api/route/", query)
+
+    def test_cheapest_station_in_the_first_25_miles_is_chosen(self, call):
+        add_station(1, 41.85, -87.68, 4.0)  # mile 0, expensive
+        add_station(2, 41.85, -88.07, 3.0)  # about mile 20, cheap
+        add_station(3, 41.85, -93.51, 3.5)
+
+        data = self.get().json()
+        first = data["fuel_stops"][0]
+
+        self.assertEqual(first["station_id"], 2)  # no tiny purchase at station 1
+        self.assertAlmostEqual(first["route_mile"], 20, delta=1)
+
+    def test_low_starting_fuel_does_not_widen_the_corridor(self, call):
+        add_station(1, 42.08, -88.07, 3.0)  # mile 20, 16 miles off the route
+        add_station(2, 41.85, -90.01, 3.0)  # mile 120, on the route
+        add_station(3, 41.85, -94.87, 3.0)
+
+        default = self.get().json()
+        short = self.get(starting_fuel_gallons="5")
+        enough = self.get(starting_fuel_gallons="13").json()
+
+        self.assertEqual(default["fuel_stops"][0]["station_id"], 2)
+        self.assertEqual(enough["fuel_stops"][0]["station_id"], 2)
+        self.assertEqual(short.status_code, 422)
+        self.assertIn("mile 1", short.json()["error"]["message"])  # mile 12x
+
+    def test_both_modes_widen_the_corridor_when_the_road_needs_it(self, call):
+        add_station(1, 42.08, -92.54, 3.0)  # only 16 miles off the route
+
+        for extra in [{}, {"starting_fuel_gallons": "30"}]:
+            with self.subTest(extra=extra):
+                stops = self.get(**extra).json()["fuel_stops"]
+                self.assertEqual([s["station_id"] for s in stops], [1])
+
+    def test_map_form_has_an_optional_starting_fuel_field(self, call):
+        add_station(1, 41.85, -87.68)
+        add_station(2, 41.85, -94.0)
+        query = {"start": "Chicago, IL", "finish": "41.85,-101.28"}
+
+        empty = self.client.get("/map/", {**query, "starting_fuel_gallons": ""})
+        filled = self.client.get("/map/", {**query, "starting_fuel_gallons": "20"})
+
+        self.assertContains(empty, "Starting fuel (gallons, optional)")
+        self.assertNotContains(empty, "already in the tank")
+        self.assertContains(filled, 'value="20"')
+        self.assertContains(filled, "already in the tank")

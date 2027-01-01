@@ -77,8 +77,8 @@ STOP_INCONVENIENCE_COST = 5.0
 # the first one leaves a gap that is too long to drive.
 SEARCH_WIDTHS_MILES = (10, 25)
 
-# The first stop is the cheapest station in this many miles of the route. If there
-# is none, it is the first station further along.
+# Without starting_fuel_gallons, the first stop is the cheapest station in this
+# many miles of the route. If there is none, it is the first one further along.
 START_WINDOW_MILES = 25
 
 OSRM_URL = os.environ.get("OSRM_URL", "https://router.project-osrm.org")
