@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from django.conf import settings
 
+from .baseline import naive_purchases
 from .errors import NoFuelPlan
 from .locations import resolve
 from .optimizer import NoFeasiblePlan, Purchase, gap_error, optimize
@@ -16,19 +17,21 @@ def plan_trip(start_text, finish_text, starting_fuel_gallons=None):
     start = resolve(start_text)
     finish = resolve(finish_text)
     route = get_route(start, finish)
-    purchases, starting = [], None
+    purchases, naive, starting = [], [], None
     if starting_fuel_gallons is None:
         # A trip of no length burns no fuel, so it needs no station.
         if route.distance_miles >= 0.05:
-            first, purchases = _choose_fuel_stops(route)
+            first, purchases, naive = _choose_fuel_stops(route)
             starting = Purchase(first, first.route_mile / settings.VEHICLE_MPG)
-        bought = ([starting] if starting else []) + purchases
+        # Both drivers pay for the same starting fuel.
+        assumed = [starting] if starting else []
+        bought, naive_bought = assumed + purchases, assumed + naive
     else:
         # The caller's fuel is already paid for, so it is not in the totals.
         start_miles = starting_fuel_gallons * settings.VEHICLE_MPG
         if route.distance_miles - start_miles >= 0.05:
-            _, purchases = _choose_fuel_stops(route, start_miles)
-        bought = purchases
+            _, purchases, naive = _choose_fuel_stops(route, start_miles)
+        bought, naive_bought = purchases, naive
 
     return {
         "start": _describe_location(start),
@@ -48,6 +51,7 @@ def plan_trip(start_text, finish_text, starting_fuel_gallons=None):
         # Real fuel cost only. The stop inconvenience cost is not in here.
         "total_fuel_cost": round(sum(p.cost for p in bought), 2),
         "currency": "USD",
+        "comparison": _compare(bought, naive_bought, naive),
         "route": {
             "type": "LineString",
             "coordinates": [
@@ -78,7 +82,7 @@ def _choose_fuel_stops(route, start_miles=None):
     fuel, so both modes choose from the same stations. It is the first width for
     which the default plan works.
 
-    Returns (first station or None, purchases).
+    Returns (first station or None, purchases, the price-blind driver's purchases).
     """
     for width in settings.SEARCH_WIDTHS_MILES:
         candidates = find_candidates(route, width)
@@ -89,7 +93,7 @@ def _choose_fuel_stops(route, start_miles=None):
             continue
         if start_miles is None:
             return default_plan
-        return None, _plan_with_fuel(route, candidates, start_miles)
+        return None, *_plan_with_fuel(route, candidates, start_miles)
     raise NoFuelPlan(reason)
 
 
@@ -117,29 +121,36 @@ def _plan_default(route, candidates, width):
 
     # The optimizer expects its first station at mile 0, so measure from there.
     offset = first.route_mile
+    ahead = [
+        replace(c, route_mile=c.route_mile - offset)
+        for c in candidates
+        if c.route_mile >= offset
+    ]
     try:
-        purchases = _optimize(
-            [
-                replace(c, route_mile=c.route_mile - offset)
-                for c in candidates
-                if c.route_mile >= offset
-            ],
-            route.distance_miles - offset,
-        )
+        purchases = _optimize(ahead, route.distance_miles - offset)
     except NoFeasiblePlan as error:
         if error.after_mile is None:
             raise
         raise gap_error(
             settings.VEHICLE_RANGE_MILES, error.after_mile + offset
         ) from error
+    # The price-blind driver also makes their first stop at `first`.
+    naive = _drive_naively(
+        [replace(first, route_mile=0.0)] + [c for c in ahead if c.route_mile > 0],
+        route.distance_miles - offset,
+    )
     # Put the real route miles back.
-    return first, [
-        Purchase(
-            replace(p.candidate, route_mile=p.candidate.route_mile + offset),
-            p.gallons,
-        )
-        for p in purchases
-    ]
+    return (
+        first,
+        [
+            Purchase(
+                replace(p.candidate, route_mile=p.candidate.route_mile + offset),
+                p.gallons,
+            )
+            for p in purchases
+        ],
+        naive,
+    )
 
 
 def _plan_with_fuel(route, candidates, start_miles):
@@ -152,7 +163,10 @@ def _plan_with_fuel(route, candidates, start_miles):
             f"mile {first_mile:.1f} of the route."
         )
     try:
-        return _optimize(candidates, route.distance_miles, start_miles)
+        return (
+            _optimize(candidates, route.distance_miles, start_miles),
+            _drive_naively(candidates, route.distance_miles, start_miles),
+        )
     except NoFeasiblePlan as error:
         raise NoFuelPlan(str(error)) from error
 
@@ -166,6 +180,35 @@ def _optimize(candidates, trip_miles, start_miles=None):
         stop_cost=settings.STOP_INCONVENIENCE_COST,
         start_fuel_miles=start_miles,
     )
+
+
+def _drive_naively(candidates, trip_miles, start_miles=0.0):
+    return naive_purchases(
+        candidates,
+        trip_miles=trip_miles,
+        range_miles=settings.VEHICLE_RANGE_MILES,
+        mpg=settings.VEHICLE_MPG,
+        start_fuel_miles=start_miles,
+    )
+
+
+def _compare(bought, naive_bought, naive_stops):
+    """What the optimized plan saves against the price-blind driver."""
+    optimized = round(sum(p.cost for p in bought), 2)
+    naive = round(sum(p.cost for p in naive_bought), 2)
+    savings = round(naive - optimized, 2)
+    return {
+        "optimized_total_fuel_cost": optimized,
+        "naive_total_fuel_cost": naive,
+        "estimated_savings": savings,
+        "estimated_savings_percent": round(100 * savings / naive, 1) if naive else 0.0,
+        "naive_fuel_stops": len(naive_stops),
+        "baseline": (
+            "A driver who ignores prices: drives until the tank forces a stop, "
+            "fills up, and buys only enough to finish on the last stop. Same "
+            "route, stations and starting fuel."
+        ),
+    }
 
 
 def _describe_location(location):

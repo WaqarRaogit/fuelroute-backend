@@ -57,6 +57,8 @@
     .summary dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
     .summary .total { border: 2px solid var(--blue); padding: 11px; }
     .summary .total dd { font-size: 30px; line-height: 1.2; font-weight: 700; color: var(--blue-dark); }
+    .summary .savings { grid-column: 1 / -1; }
+    .summary .savings .versus { font-size: 14px; font-weight: 400; color: var(--muted); }
 
     .stops { list-style: none; margin: 0; padding: 0; }
     .stop { margin-bottom: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
@@ -127,6 +129,13 @@
         <div><dt>Distance</dt><dd>{{ plan.distance_miles|floatformat:"0g" }} mi</dd></div>
         <div><dt>Total gallons</dt><dd>{{ plan.total_gallons|floatformat:"1g" }}</dd></div>
         <div><dt>Fuel stops</dt><dd>{{ plan.fuel_stops|length }}</dd></div>
+        {% with compare=plan.comparison %}
+          <div class="savings">
+            <dt>Estimated savings</dt>
+            <dd>${{ compare.estimated_savings|floatformat:"2g" }} ({{ compare.estimated_savings_percent|floatformat:1 }}%)</dd>
+            <dd class="versus">vs. ${{ compare.naive_total_fuel_cost|floatformat:"2g" }} for a driver who fills up without comparing prices</dd>
+          </div>
+        {% endwith %}
       </dl>
 
       <h2>Fuel stops</h2>

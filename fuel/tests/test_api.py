@@ -517,3 +517,73 @@ class FirstStopTests(TestCase):
         self.assertNotContains(empty, "already in the tank")
         self.assertContains(filled, 'value="20"')
         self.assertContains(filled, "already in the tank")
+
+
+@override_settings(CACHES=LOCAL_CACHE)
+@patch("fuel.services.http.requests.get", side_effect=straight_route)
+class ComparisonApiTests(TestCase):
+    """A 700 mile road: cheap fuel at the start, dear fuel where the tank runs low."""
+
+    def setUp(self):
+        cache.clear()
+        stations._all_stations.cache_clear()
+        self.addCleanup(stations._all_stations.cache_clear)
+        add_station(1, 41.85, -87.68, 3.0)  # mile 0
+        add_station(2, 41.85, -95.45, 4.0)  # about mile 400
+
+    def get(self, **extra):
+        query = {"start": "Chicago, IL", "finish": "41.85,-101.28", **extra}
+        return self.client.get("/api/route/", query)
+
+    def test_savings_and_percent(self, call):
+        data = self.get().json()
+        compare = data["comparison"]
+
+        # Both fill 50 gallons at $3. The last 20 gallons cost $4 at mile 400,
+        # where both have to buy them: 150 + 80.
+        self.assertEqual(compare["optimized_total_fuel_cost"], 230.0)
+        self.assertEqual(data["total_fuel_cost"], 230.0)
+        self.assertEqual(compare["naive_total_fuel_cost"], 230.0)
+        self.assertEqual(compare["estimated_savings"], 0.0)
+        self.assertEqual(compare["estimated_savings_percent"], 0.0)
+
+    def test_a_cheaper_station_passed_by_the_naive_driver_is_a_saving(self, call):
+        add_station(3, 41.85, -91.57, 2.0)  # about mile 200
+        compare = self.get().json()["comparison"]
+
+        self.assertLess(
+            compare["optimized_total_fuel_cost"], compare["naive_total_fuel_cost"]
+        )
+        self.assertAlmostEqual(
+            compare["estimated_savings"],
+            compare["naive_total_fuel_cost"] - compare["optimized_total_fuel_cost"],
+            places=2,
+        )
+        self.assertAlmostEqual(
+            compare["estimated_savings_percent"],
+            100 * compare["estimated_savings"] / compare["naive_total_fuel_cost"],
+            delta=0.05,
+        )
+        self.assertEqual(compare["naive_total_fuel_cost"], 230.0)
+
+    def test_comparison_respects_starting_fuel(self, call):
+        add_station(3, 41.85, -91.57, 2.0)
+        default = self.get().json()["comparison"]
+        compare = self.get(starting_fuel_gallons="45").json()["comparison"]
+
+        # 45 gallons reach mile 450. The naive driver passes mile 200 and buys
+        # the missing 25 gallons at mile 400. The optimizer buys them at mile 200.
+        self.assertEqual(compare["naive_total_fuel_cost"], 100.0)
+        self.assertEqual(compare["optimized_total_fuel_cost"], 50.0)
+        self.assertEqual(compare["estimated_savings_percent"], 50.0)
+        self.assertLess(
+            compare["naive_total_fuel_cost"], default["naive_total_fuel_cost"]
+        )
+
+    def test_map_page_shows_the_savings(self, call):
+        add_station(3, 41.85, -91.57, 2.0)
+        page = self.client.get(
+            "/map/", {"start": "Chicago, IL", "finish": "41.85,-101.28"}
+        )
+        self.assertContains(page, "Estimated savings")
+        self.assertContains(page, "without comparing prices")
