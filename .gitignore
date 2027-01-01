@@ -1,7 +1,18 @@
+# Python
 __pycache__/
 *.pyc
 .venv/
 venv/
+
+# Local data and caches
 db.sqlite3
+*.sqlite3
+*.sqlite3-journal
 .cache/
+.ruff_cache/
+*.log
+
+# Local settings and secrets
 .env
+.env.*
+local_settings.py

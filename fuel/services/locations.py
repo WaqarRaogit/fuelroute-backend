@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 from . import places
-from .errors import LocationNotFound
+from .errors import ExternalServiceError, LocationNotFound
 from .geo import miles_between
 from .http import get_json
 
@@ -91,7 +91,12 @@ def _geocode(query, address):
         )
         if not results:
             raise LocationNotFound(f"Could not find '{query}' in the USA.")
-        point = float(results[0]["lat"]), float(results[0]["lon"])
+        try:
+            point = float(results[0]["lat"]), float(results[0]["lon"])
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            raise ExternalServiceError(
+                "The address service (Nominatim) sent an unexpected reply."
+            ) from error
         cache.set(key, point, settings.GEOCODE_CACHE_SECONDS)
     return _checked(query, *point, calls)
 

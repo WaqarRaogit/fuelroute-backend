@@ -62,13 +62,19 @@ def fetch_from_osrm(start, finish):
         {"overview": "full", "geometries": "geojson", "steps": "false"},
         accept_statuses=(200, 400),  # OSRM uses 400 for "no route"
     )
-    if data.get("code") in ("NoRoute", "NoSegment"):
+    code = data.get("code") if isinstance(data, dict) else None
+    if code in ("NoRoute", "NoSegment"):
         raise NoRouteFound("There is no driving route between these locations.")
-    if data.get("code") != "Ok":
+    if code != "Ok":
         raise ExternalServiceError("The routing service (OSRM) rejected the request.")
-    route = data["routes"][0]
-    line = [(lat, lng) for lng, lat in route["geometry"]["coordinates"]]
-    return route["distance"], route["duration"], line
+    try:
+        route = data["routes"][0]
+        line = [(lat, lng) for lng, lat in route["geometry"]["coordinates"]]
+        return float(route["distance"]), float(route["duration"]), line
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise ExternalServiceError(
+            "The routing service (OSRM) sent an unexpected reply."
+        ) from error
 
 
 PROVIDER = fetch_from_osrm

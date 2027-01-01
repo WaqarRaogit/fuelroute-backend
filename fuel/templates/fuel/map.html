@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FuelRoute API</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <style>
@@ -71,6 +72,7 @@
     .figures dt { color: var(--muted); font-size: 13px; }
     .figures dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+    .note.start-fuel { margin: 0 0 10px; }
     .note { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 
     /* Map markers: blue numbered circles for fuel, dark labels for start and finish. */
@@ -125,6 +127,13 @@
       </dl>
 
       <h2>Fuel stops</h2>
+      {% if plan.starting_fuel.gallons %}
+        <p class="note start-fuel">
+          Assumes {{ plan.starting_fuel.gallons|floatformat:2 }} gal in the tank at the start, enough to drive
+          {{ plan.starting_fuel.miles|floatformat:"0g" }} mi to stop 1. Priced at stop 1's rate
+          (${{ plan.starting_fuel.cost|floatformat:"2g" }}) and included in the totals.
+        </p>
+      {% endif %}
       <ol class="stops">
         {% for stop in plan.fuel_stops %}
           <li class="stop">
@@ -141,6 +150,8 @@
               <div><dt>Cost</dt><dd>${{ stop.cost|floatformat:"2g" }}</dd></div>
             </dl>
           </li>
+        {% empty %}
+          <li class="message">No fuel stops needed for this trip.</li>
         {% endfor %}
       </ol>
       <p class="note">Markers show each station's city, not its exact location.</p>
@@ -183,7 +194,7 @@
       // A wider white line underneath keeps the route clear against map roads.
       L.polyline(line, { color: "#fff", weight: 9, interactive: false }).addTo(map);
       const route = L.polyline(line, { color: "#1a5fd0", weight: 5, interactive: false }).addTo(map);
-      map.fitBounds(route.getBounds(), { padding: [48, 48] });
+      map.fitBounds(route.getBounds(), { padding: [48, 48], maxZoom: 12 });
 
       // Text nodes, not HTML strings, so station names cannot inject markup.
       const popup = (title, ...lines) => {

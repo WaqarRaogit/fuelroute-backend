@@ -4,11 +4,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from django.conf import settings
 
 from fuel.models import FuelStation
 
-from .errors import NoFuelPlan, StationsNotLoaded
+from .errors import StationsNotLoaded
 from .geo import miles_between
 from .optimizer import Candidate
 
@@ -30,14 +29,14 @@ def _all_stations():
     return stations, np.array([(s.latitude, s.longitude) for s in stations])
 
 
-def find_candidates(route, start, width_miles):
+def find_candidates(route, width_miles):
     """
-    Return the stations the optimizer may use, including the first fill.
+    Return the stations within width_miles of the route.
 
-    Distances are measured to each station's city, so they are approximate.
+    No station outside that corridor is ever returned. Distances are measured to
+    each station's city, so they are approximate.
     """
     stations, positions = _all_stations()
-    first = _first_station(start, positions)
 
     # Pass 1: compare every station with a few points, about 25 miles apart, and
     # drop the ones that are clearly too far away.
@@ -46,7 +45,6 @@ def find_candidates(route, start, width_miles):
     coarse = route.points[picks]
     rough = _distances(positions, np.vstack([coarse, route.points[-1:]])).min(axis=1)
     close = np.flatnonzero(rough <= width_miles + COARSE_STEP_MILES)
-    close = np.union1d(close, [first])
 
     # Pass 2: measure the remaining stations against every point of the route.
     distances = _distances(positions[close], route.points)
@@ -55,29 +53,12 @@ def find_candidates(route, start, width_miles):
 
     candidates = []
     for index, point, miles in zip(close, nearest_point, nearest_miles):
-        nearby = NearbyStation(stations[index], float(miles))
-        if index == first:
-            # The first fill happens before driving, so it counts as mile 0.
-            candidates.append(Candidate(0.0, nearby.station.price, nearby))
-        elif miles <= width_miles:
+        if miles <= width_miles:
+            nearby = NearbyStation(stations[index], float(miles))
             candidates.append(
                 Candidate(float(route.miles[point]), nearby.station.price, nearby)
             )
     return candidates
-
-
-def _first_station(start, positions):
-    """Pick the cheapest station near the start, or the nearest one if none is."""
-    stations, _ = _all_stations()
-    miles = miles_between(
-        start.latitude, start.longitude, positions[:, 0], positions[:, 1]
-    )
-    if miles.min() > settings.VEHICLE_RANGE_MILES:
-        raise NoFuelPlan("There is no fuel station anywhere near the start.")
-    near = np.flatnonzero(miles <= settings.START_STATION_RADIUS_MILES)
-    if near.size == 0:
-        return int(miles.argmin())
-    return int(min(near, key=lambda i: (stations[i].price, miles[i])))
 
 
 def _distances(stations, points):

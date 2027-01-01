@@ -100,3 +100,38 @@ class BruteForceComparisonTests(SimpleTestCase):
             self.assertAlmostEqual(actual, expected, places=6)
             compared += 1
         self.assertGreater(compared, 100)
+
+
+class VehicleLimitTests(SimpleTestCase):
+    def test_long_trip_has_several_stops(self):
+        plan = run([(mile, 3.0) for mile in range(0, 2800, 400)], 2800)
+        self.assertGreaterEqual(len(plan), 6)
+        self.assertAlmostEqual(sum(g for _, g in plan), 280)
+
+    def test_tank_and_range_are_never_exceeded(self):
+        random.seed(11)
+        for _ in range(100):
+            trip = random.uniform(600, 3000)
+            candidates = [Candidate(0, 3.0)] + [
+                Candidate(random.uniform(0, trip), random.uniform(2.5, 5))
+                for _ in range(80)
+            ]
+            try:
+                purchases = optimize(candidates, trip, 500, 10, 5)
+            except NoFeasiblePlan:
+                continue
+            fuel, position = 0.0, 0.0
+            for p in purchases:
+                fuel -= (p.candidate.route_mile - position) / 10
+                self.assertGreaterEqual(fuel, -1e-6)
+                fuel += p.gallons
+                self.assertLessEqual(fuel, 50 + 1e-6)
+                position = p.candidate.route_mile
+            self.assertGreaterEqual(fuel - (trip - position) / 10, -1e-6)
+            self.assertAlmostEqual(sum(p.gallons for p in purchases), trip / 10)
+
+    def test_one_mile_is_held_back_from_the_range(self):
+        # Documented in the README: a single leg can be at most 499 miles.
+        self.assertEqual(run([(0, 3.0)], 499), [(0, 49.9)])
+        with self.assertRaises(NoFeasiblePlan):
+            run([(0, 3.0)], 500)

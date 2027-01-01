@@ -9,6 +9,8 @@ from .serializers import TripSerializer
 from .services.errors import TripError
 from .services.planner import plan_trip
 
+INPUT_HELP = "Send both 'start' and 'finish', each up to 200 characters."
+
 
 class RouteView(APIView):
     """GET /api/route/?start=Chicago, IL&finish=Dallas, TX"""
@@ -16,7 +18,7 @@ class RouteView(APIView):
     def get(self, request):
         trip = TripSerializer(data=request.query_params)
         if not trip.is_valid():
-            return _error(400, "invalid_input", "Send both 'start' and 'finish'.")
+            return _error(400, "invalid_input", INPUT_HELP)
         try:
             plan = plan_trip(*trip.locations)
         except TripError as error:
@@ -26,6 +28,9 @@ class RouteView(APIView):
             f"{reverse('map')}?{urlencode(trip.validated_data)}"
         )
         return Response(plan)
+
+    def http_method_not_allowed(self, request, *args, **kwargs):
+        return _error(405, "method_not_allowed", "Only GET is supported.")
 
 
 def map_view(request):
@@ -43,7 +48,7 @@ def map_view(request):
             except TripError as error:
                 context["error"], status = str(error), error.status
         else:
-            context["error"], status = "Enter both a start and a finish.", 400
+            context["error"], status = INPUT_HELP, 400
     return render(request, "fuel/map.html", context, status=status)
 
 

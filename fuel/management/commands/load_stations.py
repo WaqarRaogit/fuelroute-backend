@@ -1,11 +1,12 @@
 """Load the fuel price CSV:  python manage.py load_stations"""
 
 import csv
+import math
 from collections import defaultdict
 from statistics import median
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from fuel.models import FuelStation
@@ -23,18 +24,30 @@ class Command(BaseCommand):
         parser.add_argument("--csv", default=settings.FUEL_PRICES_CSV)
 
     def handle(self, *args, **options):
-        # 1. Read the file, trim the text and keep US rows only.
+        # 1. Read the file, tidy the spaces and keep US rows only.
         with open(options["csv"], newline="", encoding="utf-8-sig") as file:
             rows = [
-                {column: value.strip() for column, value in row.items()}
+                # A short row has None for its missing columns.
+                {column: " ".join((value or "").split()) for column, value in row.items()}
                 for row in csv.DictReader(file)
             ]
         us_rows = [row for row in rows if row["State"] in places.STATE_CODES]
 
         # 2. Some stations are listed several times. Group them by ID.
+        #    Rows without a usable ID and price are skipped.
         grouped = defaultdict(list)
+        bad_rows = 0
         for row in us_rows:
-            grouped[int(row["OPIS Truckstop ID"])].append(row)
+            try:
+                opis_id = int(row["OPIS Truckstop ID"])
+                row["Retail Price"] = float(row["Retail Price"])
+            except ValueError:
+                bad_rows += 1
+                continue
+            if not (math.isfinite(row["Retail Price"]) and row["Retail Price"] > 0):
+                bad_rows += 1
+                continue
+            grouped[opis_id].append(row)
 
         # 3. Build one station per ID, with the median price and city position.
         stations, unmatched, spread_out = [], [], set()
@@ -57,19 +70,22 @@ class Command(BaseCommand):
                     address=row["Address"],
                     city=city,
                     state=state,
-                    price=median(float(r["Retail Price"]) for r in group),
+                    price=median(r["Retail Price"] for r in group),
                     latitude=position[0],
                     longitude=position[1],
                 )
             )
 
         # 4. Replace the old stations. If anything fails, the old data stays.
+        if not stations:
+            raise CommandError("No usable stations in the file. Nothing was changed.")
         with transaction.atomic():
             FuelStation.objects.all().delete()
             FuelStation.objects.bulk_create(stations, batch_size=1000)
 
         self.stdout.write(f"Rows in the file:        {len(rows)}")
         self.stdout.write(f"Rows outside the USA:    {len(rows) - len(us_rows)}")
+        self.stdout.write(f"Rows with a bad ID or price: {bad_rows}")
         self.stdout.write(f"Stations saved:          {len(stations)}")
         self.stdout.write(f"Stations with no match:  {len(unmatched)}")
         for place in sorted(set(unmatched)):

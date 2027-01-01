@@ -22,6 +22,18 @@ import numpy as np
 class NoFeasiblePlan(Exception):
     """A gap between stations is longer than the vehicle can drive."""
 
+    def __init__(self, message, after_mile=None):
+        super().__init__(message)
+        self.after_mile = after_mile  # where the gap begins, if known
+
+
+def gap_error(range_miles, after_mile):
+    return NoFeasiblePlan(
+        f"No fuel station is within {range_miles:g} miles after "
+        f"mile {after_mile:.0f} of the route.",
+        after_mile,
+    )
+
 
 @dataclass(frozen=True)
 class Candidate:
@@ -100,10 +112,7 @@ def choose_stops(candidates, trip_miles, range_miles, mpg, stop_cost):
             after[: tank + 1 - gap] = cost[gap:]
         cost = after
         if not np.isfinite(cost).any():
-            raise NoFeasiblePlan(
-                f"No fuel station is within {range_miles:g} miles after "
-                f"mile {candidate.route_mile:.0f} of the route."
-            )
+            raise gap_error(range_miles, candidate.route_mile)
 
     # Walk backwards from the finish to see which stations were used.
     level = int(np.argmin(cost))
