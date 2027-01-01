@@ -8,7 +8,7 @@ from django.conf import settings
 
 from fuel.models import FuelStation
 
-from .errors import StationsNotLoaded
+from .errors import NoFuelPlan, StationsNotLoaded
 from .geo import miles_between
 from .optimizer import Candidate
 
@@ -41,7 +41,9 @@ def find_candidates(route, start, width_miles):
 
     # Pass 1: compare every station with a few points, about 25 miles apart, and
     # drop the ones that are clearly too far away.
-    coarse = route.points[::COARSE_STEP_MILES]
+    marks = np.arange(0, route.distance_miles, COARSE_STEP_MILES)
+    picks = np.searchsorted(route.miles, marks).clip(max=len(route.miles) - 1)
+    coarse = route.points[picks]
     rough = _distances(positions, np.vstack([coarse, route.points[-1:]])).min(axis=1)
     close = np.flatnonzero(rough <= width_miles + COARSE_STEP_MILES)
     close = np.union1d(close, [first])
@@ -70,6 +72,8 @@ def _first_station(start, positions):
     miles = miles_between(
         start.latitude, start.longitude, positions[:, 0], positions[:, 1]
     )
+    if miles.min() > settings.VEHICLE_RANGE_MILES:
+        raise NoFuelPlan("There is no fuel station anywhere near the start.")
     near = np.flatnonzero(miles <= settings.START_STATION_RADIUS_MILES)
     if near.size == 0:
         return int(miles.argmin())

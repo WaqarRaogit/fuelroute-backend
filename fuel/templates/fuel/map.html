@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fuel route map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1c2b33; display: flex; height: 100vh; }
+    aside { width: 340px; padding: 20px; overflow-y: auto; box-sizing: border-box; }
+    #map { flex: 1; background: #e8ecee; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    label { display: block; margin-bottom: 8px; }
+    input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+    button { padding: 8px 16px; font: inherit; cursor: pointer; }
+    .total { font-size: 28px; font-weight: 600; margin: 16px 0 0; }
+    .error { color: #a3261b; }
+    .note { color: #5a6b75; font-size: 13px; }
+    ol { padding-left: 20px; }
+    li { margin-bottom: 12px; }
+    @media (max-width: 700px) { body { flex-direction: column; } aside { width: 100%; max-height: 50vh; } }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1>Fuel route</h1>
+    <form>
+      <label>Start <input name="start" value="{{ start }}" placeholder="Chicago, IL" required></label>
+      <label>Finish <input name="finish" value="{{ finish }}" placeholder="Dallas, TX" required></label>
+      <button>Plan trip</button>
+    </form>
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    {% if plan %}
+      <p class="total">${{ plan.total_fuel_cost|floatformat:2 }}</p>
+      <p>{{ plan.distance_miles }} miles, {{ plan.total_gallons }} gallons, {{ plan.fuel_stops|length }} fuel stop{{ plan.fuel_stops|length|pluralize }}</p>
+      <ol>
+        {% for stop in plan.fuel_stops %}
+          <li>
+            <strong>{{ stop.name }}</strong><br>
+            {{ stop.city }}, {{ stop.state }}, mile {{ stop.route_mile|floatformat:0 }}<br>
+            {{ stop.gallons }} gallons at ${{ stop.price_per_gallon|floatformat:3 }}: ${{ stop.cost|floatformat:2 }}
+          </li>
+        {% endfor %}
+      </ol>
+      <p class="note">Markers show each station's city, not its exact location.</p>
+    {% endif %}
+  </aside>
+  <div id="map"></div>
+
+  {% if plan %}{{ plan|json_script:"plan" }}{% endif %}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map("map").setView([39.5, -98.35], 4);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, routing by <a href="https://project-osrm.org/">OSRM</a>',
+    }).addTo(map);
+
+    const data = document.getElementById("plan");
+    if (data) {
+      const plan = JSON.parse(data.textContent);
+      // GeoJSON stores [longitude, latitude]. Leaflet expects the opposite.
+      const line = plan.route.coordinates.map(([lng, lat]) => [lat, lng]);
+      const route = L.polyline(line, { color: "#1f6feb", weight: 5 }).addTo(map);
+      map.fitBounds(route.getBounds(), { padding: [32, 32] });
+
+      // Text nodes, not HTML strings, so station names cannot inject markup.
+      const label = (text) => document.createTextNode(text);
+
+      for (const [name, place] of [["Start", plan.start], ["Finish", plan.finish]]) {
+        L.circleMarker([place.latitude, place.longitude], {
+          radius: 8, color: "#1c2b33", fillColor: "#fff", fillOpacity: 1, weight: 3,
+        }).addTo(map).bindPopup(label(`${name}: ${place.query}`));
+      }
+      for (const stop of plan.fuel_stops) {
+        L.marker([stop.latitude, stop.longitude]).addTo(map).bindPopup(
+          label(`${stop.order}. ${stop.name}: ${stop.gallons} gallons, $${stop.cost.toFixed(2)}`)
+        );
+      }
+    }
+  </script>
+</body>
+</html>

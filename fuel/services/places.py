@@ -50,6 +50,8 @@ def _load():
         if row["state"] not in STATE_CODES:
             continue
         point = (float(row["lat"]), float(row["long"]))
+        if point == (0.0, 0.0):  # a few ZIP codes have no real position
+            continue
         by_zip[row["zip_code"]] = point
         main_names[city_key(row["city"]), row["state"]].append(point)
         for name in row["acceptable_cities"]:
