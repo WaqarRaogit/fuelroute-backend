@@ -8,7 +8,7 @@ from fuel.services.baseline import naive_purchases
 from fuel.services.optimizer import Candidate, NoFeasiblePlan, optimize
 
 
-def run(stations, trip_miles, start_fuel_miles=0.0):
+def run(stations, trip_miles, start_fuel_miles=None):
     """stations is a list of (mile, price). Returns [(mile, gallons), ...]."""
     candidates = [Candidate(mile, price) for mile, price in stations]
     purchases = naive_purchases(candidates, trip_miles, 500, 10, start_fuel_miles)
@@ -55,7 +55,7 @@ class OptimizedAgainstNaiveTests(SimpleTestCase):
                 best = optimize(candidates, trip, 500, 10, stop_cost, start)
             except NoFeasiblePlan:
                 continue
-            naive = naive_purchases(candidates, trip, 500, 10, start or 0)
+            naive = naive_purchases(candidates, trip, 500, 10, start)
 
             self.assertLessEqual(cost(best), cost(naive) + 1e-6)
             self.assertAlmostEqual(

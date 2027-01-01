@@ -20,19 +20,7 @@ import numpy as np
 
 
 class NoFeasiblePlan(Exception):
-    """A gap between stations is longer than the vehicle can drive."""
-
-    def __init__(self, message, after_mile=None):
-        super().__init__(message)
-        self.after_mile = after_mile  # where the gap begins, if known
-
-
-def gap_error(range_miles, after_mile):
-    return NoFeasiblePlan(
-        f"No fuel station is within {range_miles:g} miles after "
-        f"mile {after_mile:.0f} of the route.",
-        after_mile,
-    )
+    """These stations cannot get this vehicle to the finish."""
 
 
 @dataclass(frozen=True)
@@ -41,7 +29,8 @@ class Candidate:
 
     route_mile: float  # distance from the start, measured along the route
     price: float  # dollars per gallon
-    station: object = None  # the full station record, passed through untouched
+    station: object = None  # the station record, passed through untouched
+    distance_from_route_miles: float = 0.0  # also passed through
 
 
 @dataclass(frozen=True)
@@ -60,9 +49,9 @@ def optimize(
     """
     Return the list of Purchases for a trip.
 
-    Without start_fuel_miles the tank starts empty, so one candidate must be at
-    mile 0. With it, the tank starts with that many miles of fuel, which costs
-    nothing, and the first candidate must be within that distance.
+    Without start_fuel_miles the tank is empty at the first candidate, and
+    planning starts there. With it, the tank leaves mile 0 holding that many
+    miles of fuel, which costs nothing and must reach the first candidate.
     The vehicle may arrive at the finish empty.
     """
     candidates = sorted(candidates, key=lambda c: c.route_mile)
@@ -91,7 +80,11 @@ def choose_stops(
     # means that rounding can never produce a leg longer than the real range.
     tank = int(range_miles) - 1
     levels = np.arange(tank + 1)
-    positions = [round(c.route_mile) for c in candidates] + [round(trip_miles)]
+    # Without starting fuel, miles are counted from the first station, where the
+    # tank is empty. With it, they are counted from the start of the route.
+    origin = candidates[0].route_mile if start_fuel_miles is None else 0.0
+    positions = [round(c.route_mile - origin) for c in candidates]
+    positions.append(round(trip_miles - origin))
 
     cost = np.full(tank + 1, np.inf)
     if start_fuel_miles is None:
@@ -110,32 +103,36 @@ def choose_stops(
         # Cheapest way to reach each level by buying here. Buying from level a to
         # level b costs (b - a) * price, so we need the smallest value of
         # cost[a] - a * price among all levels a at or below b.
-        base = cost - levels * price_per_mile
-        best_so_far = np.minimum.accumulate(base)
-        is_new_best = np.isfinite(base) & (base == best_so_far)
-        source = np.maximum.accumulate(np.where(is_new_best, levels, 0))
+        cost_less_fuel = cost - levels * price_per_mile
+        best_so_far = np.minimum.accumulate(cost_less_fuel)
+        is_new_best = np.isfinite(cost_less_fuel) & (cost_less_fuel == best_so_far)
+        bought_up_from = np.maximum.accumulate(np.where(is_new_best, levels, 0))
         cost_if_buying = best_so_far + levels * price_per_mile + stop_cost
 
-        buy = cost_if_buying < cost
-        bought_from.append(np.where(buy, source, levels))
-        cost = np.where(buy, cost_if_buying, cost)
+        buying_is_cheaper = cost_if_buying < cost
+        bought_from.append(np.where(buying_is_cheaper, bought_up_from, levels))
+        cost = np.where(buying_is_cheaper, cost_if_buying, cost)
 
         # Drive to the next station. Levels too low to get there are dropped.
         gap = positions[i + 1] - positions[i]
-        after = np.full(tank + 1, np.inf)
+        arriving = np.full(tank + 1, np.inf)
         if gap <= tank:
-            after[: tank + 1 - gap] = cost[gap:]
-        cost = after
+            arriving[: tank + 1 - gap] = cost[gap:]
+        cost = arriving
 
         # A cost of zero means nothing has been bought yet. That is only possible
         # while the starting fuel really reaches, using exact miles.
         if start_fuel_miles is not None:
-            ahead = candidates[i + 1 : i + 2]
-            if (ahead[0].route_mile if ahead else trip_miles) > start_fuel_miles:
+            is_last = i + 1 == len(candidates)
+            next_mile = trip_miles if is_last else candidates[i + 1].route_mile
+            if next_mile > start_fuel_miles:
                 cost[cost == 0] = np.inf
 
         if not np.isfinite(cost).any():
-            raise gap_error(range_miles, candidate.route_mile)
+            raise NoFeasiblePlan(
+                f"No fuel station is within {range_miles:g} miles after "
+                f"mile {candidate.route_mile:.0f} of the route."
+            )
 
     # Walk backwards from the finish to see which stations were used.
     level = int(np.argmin(cost))

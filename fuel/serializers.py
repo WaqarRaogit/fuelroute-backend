@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 
 class TripSerializer(serializers.Serializer):
-    """Checks that both locations were sent and are a sensible length."""
+    """The query parameters. The field names match plan_trip()'s arguments."""
 
     start = serializers.CharField(max_length=200)
     finish = serializers.CharField(max_length=200)
@@ -15,17 +15,10 @@ class TripSerializer(serializers.Serializer):
     )
 
     def validate_starting_fuel_gallons(self, value):
-        tank = settings.VEHICLE_RANGE_MILES / settings.VEHICLE_MPG
         try:
             gallons = float(value)
         except ValueError:
             gallons = math.nan
-        if not 0 <= gallons <= tank:  # also false for "nan"
+        if not 0 <= gallons <= settings.VEHICLE_TANK_GALLONS:  # also false for "nan"
             raise serializers.ValidationError("Out of range.")
         return gallons
-
-    @property
-    def trip(self):
-        """The arguments for plan_trip()."""
-        data = self.validated_data
-        return data["start"], data["finish"], data.get("starting_fuel_gallons")

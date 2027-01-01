@@ -41,7 +41,7 @@ def city_key(city):
 
 
 @lru_cache(maxsize=1)
-def _load():
+def _index_zip_codes():
     """Read the ZIP data once and index it by ZIP code and by city."""
     by_zip = {}
     main_names = defaultdict(list)
@@ -63,17 +63,17 @@ def _load():
 @lru_cache(maxsize=1)
 def zip_points():
     """Every ZIP code position, used to check that a point is in the USA."""
-    return np.array(list(_load()[0].values()))
+    return np.array(list(_index_zip_codes()[0].values()))
 
 
 def find_zip(zip_code):
     """Return (latitude, longitude) for a five-digit ZIP code, or None."""
-    return _load()[0].get(zip_code)
+    return _index_zip_codes()[0].get(zip_code)
 
 
 def find_city(city, state):
     """Return (latitude, longitude) for a city, or None if it is unknown."""
-    points = _load()[1].get((city_key(city), state))
+    points = _index_zip_codes()[1].get((city_key(city), state))
     if not points:
         return None
     return median(p[0] for p in points), median(p[1] for p in points)
@@ -81,4 +81,4 @@ def find_city(city, state):
 
 def city_points(city, state):
     """Return every ZIP code position for a city."""
-    return _load()[1].get((city_key(city), state), [])
+    return _index_zip_codes()[1].get((city_key(city), state), [])

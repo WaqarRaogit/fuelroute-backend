@@ -11,32 +11,36 @@ Like optimizer.py, this file knows nothing about Django, maps or HTTP.
 from .optimizer import NoFeasiblePlan, Purchase
 
 
-def naive_purchases(candidates, trip_miles, range_miles, mpg, start_fuel_miles=0.0):
+def naive_purchases(candidates, trip_miles, range_miles, mpg, start_fuel_miles=None):
     """
     Return the Purchases the driver makes.
 
-    The arguments mean the same as in optimize(). A station must be at mile 0 when
-    start_fuel_miles is 0.
+    The arguments mean the same as in optimize().
     """
     candidates = sorted(candidates, key=lambda c: c.route_mile)
-    # The same one mile margin, in whole miles, as the optimizer. It keeps this
-    # plan among the ones the optimizer could have chosen.
+    # The same one mile margin, and the same rounding, as the optimizer. This
+    # keeps the driver's plan among the ones the optimizer could have chosen.
     longest_leg = int(range_miles) - 1
+    if start_fuel_miles is None:
+        origin, start_fuel_miles = candidates[0].route_mile, 0.0
+    else:
+        origin = 0.0
 
     purchases = []
-    position, fuel = 0.0, start_fuel_miles  # fuel is measured in miles
+    position, fuel = origin, start_fuel_miles  # fuel is measured in miles
     upcoming = 0  # index of the first station not yet passed
 
     def within_reach(mile):
         if not purchases:  # still driving on the starting fuel
-            return mile <= start_fuel_miles
-        return round(mile) - round(position) <= longest_leg
+            return mile <= origin + start_fuel_miles
+        return round(mile - origin) - round(position - origin) <= longest_leg
 
     while not within_reach(trip_miles):
         reachable = [
-            i for i in range(upcoming, len(candidates))
+            i
+            for i in range(upcoming, len(candidates))
             if within_reach(candidates[i].route_mile)
-        ]  # fmt: skip
+        ]
         if not reachable:
             raise NoFeasiblePlan("The price-blind driver would run out of fuel.")
         stop = candidates[reachable[-1]]

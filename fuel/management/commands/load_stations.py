@@ -28,7 +28,10 @@ class Command(BaseCommand):
         with open(options["csv"], newline="", encoding="utf-8-sig") as file:
             rows = [
                 # A short row has None for its missing columns.
-                {column: " ".join((value or "").split()) for column, value in row.items()}
+                {
+                    column: " ".join((value or "").split())
+                    for column, value in row.items()
+                }
                 for row in csv.DictReader(file)
             ]
         us_rows = [row for row in rows if row["State"] in places.STATE_CODES]

@@ -34,14 +34,14 @@ class CorridorTests(TestCase):
         self.add(2, 60, 10.5)
         self.add(3, 70, 40)
 
-        found = stations.find_candidates(self.route, 10)
+        found = stations.find_stations_in_corridor(self.route, 10)
 
-        self.assertEqual([c.station.station.opis_id for c in found], [1])
+        self.assertEqual([c.station.opis_id for c in found], [1])
 
     def test_route_mile_and_distance_from_route(self):
         self.add(1, 137, 6)
 
-        (candidate,) = stations.find_candidates(self.route, 10)
+        (candidate,) = stations.find_stations_in_corridor(self.route, 10)
 
         self.assertAlmostEqual(candidate.route_mile, 137, delta=1)
-        self.assertAlmostEqual(candidate.station.distance_from_route_miles, 6, delta=0.1)
+        self.assertAlmostEqual(candidate.distance_from_route_miles, 6, delta=0.1)

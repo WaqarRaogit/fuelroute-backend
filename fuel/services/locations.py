@@ -19,7 +19,9 @@ from .http import get_json
 
 COORDINATES = re.compile(r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")
 ZIP_CODE = re.compile(r"(\d{5})(?:-\d{4})?")
-COUNTRY_SUFFIX = re.compile(r",?\s*\b(usa|u\.s\.a\.|us|united states)\s*$", re.I)
+COUNTRY_SUFFIX = re.compile(
+    r",?\s*\b(usa|u\.s\.a\.|us|united states)\s*$", re.IGNORECASE
+)
 
 # A point counts as being in the USA when a US ZIP code is this close to it.
 MAX_MILES_TO_ZIP = 25
@@ -33,12 +35,12 @@ class Location:
     external_calls: int = 0
 
 
-def resolve(text):
+def resolve_location(text):
     """Return a Location, or raise LocationNotFound."""
     query = " ".join(text.split())
 
     if match := COORDINATES.fullmatch(query):
-        return _checked(query, float(match[1]), float(match[2]))
+        return _require_in_usa(query, float(match[1]), float(match[2]))
 
     address = COUNTRY_SUFFIX.sub("", query).strip(" ,")
     point = _find_offline(address)
@@ -73,6 +75,10 @@ def _find_offline(address):
     if state not in places.STATE_CODES:
         state = places.STATES.get(region.lower())
     if state is None:
+        # A house number means a street address with the city and state run
+        # together, as in "1 Main St, Boston MA". The address service can place it.
+        if any(character.isdigit() for character in city):
+            return None
         raise LocationNotFound(f"'{region}' is not a US state.")
     return places.find_city(city, state)
 
@@ -98,11 +104,11 @@ def _geocode(query, address):
                 "The address service (Nominatim) sent an unexpected reply."
             ) from error
         cache.set(key, point, settings.GEOCODE_CACHE_SECONDS)
-    return _checked(query, *point, calls)
+    return _require_in_usa(query, *point, calls)
 
 
-def _checked(query, latitude, longitude, calls=0):
-    """Reject a point that is not near any US ZIP code."""
+def _require_in_usa(query, latitude, longitude, calls=0):
+    """Return a Location, or reject a point that is not near any US ZIP code."""
     if abs(latitude) <= 90 and abs(longitude) <= 180:
         zips = places.zip_points()
         if miles_between(latitude, longitude, zips[:, 0], zips[:, 1]).min() <= (

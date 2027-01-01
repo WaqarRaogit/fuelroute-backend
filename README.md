@@ -1,7 +1,8 @@
 # FuelRoute API
 
-A Django API that plans where to refuel on a U.S. road trip and shows what that
-saves.
+A Django API that plans where to refuel on a U.S. road trip and compares the cost
+with a driver who ignores prices. It needs no API key and makes one routing call
+per new trip.
 
 [![tests](https://github.com/WaqarRaogit/fuelroute-backend/actions/workflows/tests.yml/badge.svg)](https://github.com/WaqarRaogit/fuelroute-backend/actions/workflows/tests.yml)
 
@@ -15,10 +16,6 @@ driver who does not compare prices. Map © OpenStreetMap contributors.*
 | Chicago, IL to Dallas, TX | $291.86 | $306.78 | $14.92 (4.9%) |
 | New York, NY to Los Angeles, CA | $857.18 | $940.67 | $83.49 (8.9%) |
 | Port Angeles, WA to Miami, FL | $1,083.28 | $1,210.89 | $127.61 (10.5%) |
-
-- **One routing call** per new trip, none for a repeat.
-- **No API key.** City, ZIP and coordinate inputs are resolved offline.
-- **70 offline tests**, including comparisons with brute force.
 
 ## Quick start
 
@@ -68,25 +65,22 @@ cheaply along it, and the total spent. The vehicle has a 500 mile range and does
 10 miles per gallon, so its tank holds 50 gallons. Prices come from a CSV of
 truck stops, and the map service should be called as little as possible.
 
-## How I thought about the problem
+## Design decisions
 
-- **The cheapest station is not the answer by itself.** What matters is how much
-  fuel you have when you reach it and what lies ahead. So the planner searches
-  over tank levels instead of grabbing the lowest price in sight.
-- **The map service is the slow, limited part.** It is called once for the
-  route. Everything else happens locally, and station positions are worked out
-  once, when the data is loaded.
-- **The price file has no coordinates.** Geocoding thousands of highway exits is
-  slow and unreliable, so stations are placed at their city and every response
-  says so.
-- **A tiny saving is not worth a stop.** Each stop carries a $5 penalty while
-  plans are compared. It never appears in the fuel bill.
-- **The task did not say what is in the tank.** The default assumption is stated
-  in each response, and the caller can override it.
-- **Plausible numbers can still be wrong.** An early version gave a trip from
-  Port Angeles, WA a first stop in Marysville, across Puget Sound and off the
-  route, marked as mile 0. Now no station outside the route corridor can be
-  selected, and a regression test covers it.
+- **Search over tank levels, not a greedy pick.** The best station depends on how
+  much fuel you arrive with and what lies ahead.
+- **One routing call.** It is the slow, rate-limited part. Everything else is
+  local, and station positions are computed once, when the data is loaded.
+- **City-level station positions.** The price file has no coordinates, and
+  geocoding thousands of highway exits is slow and unreliable. Each response says
+  that positions are approximate.
+- **A $5 penalty per stop while comparing plans,** so that a few cents never
+  justify stopping. It is not part of the fuel bill.
+- **A stated starting fuel assumption.** The task did not specify one. Each
+  response says what was assumed, and the caller can override it.
+- **Nothing outside the corridor.** An early version gave a trip from Port
+  Angeles, WA a first stop in Marysville, across Puget Sound, marked as mile 0.
+  No station off the route can be selected now, and a regression test covers it.
 
 ## Architecture
 
@@ -315,6 +309,8 @@ GitHub Actions runs them on every push and pull request. They cover:
   miles.
 - The US check is "within 25 miles of a US ZIP code", so coordinates just across
   the border, such as Windsor, Ontario, are accepted.
+- A ZIP code in the input wins over the city name, so `Miami, FL 98101` resolves
+  to Seattle.
 - Canadian stations are ignored, so a long stretch through Canada, such as from
   Alaska, can fail with `no_fuel_plan`.
 - The route is for a car, so truck height and weight limits are ignored.

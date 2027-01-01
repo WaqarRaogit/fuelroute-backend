@@ -49,7 +49,7 @@ def get_route(start, finish):
         cache.set(key, NO_ROUTE, settings.ROUTE_CACHE_SECONDS)
         raise
     distance_miles = meters / METERS_PER_MILE
-    points, miles = _thin_line(np.array(line), distance_miles)
+    points, miles = _one_point_per_mile(np.array(line), distance_miles)
     values = (distance_miles, seconds / 3600, points, miles)
     cache.set(key, values, settings.ROUTE_CACHE_SECONDS)
     return Route(*values)
@@ -89,16 +89,14 @@ def fetch_from_osrm(start, finish):
 PROVIDER = fetch_from_osrm
 
 
-def _thin_line(points, distance_miles):
+def _one_point_per_mile(points, distance_miles):
     """
     Keep about one point per mile, with its distance from the start.
 
     OSRM can return more than 30,000 points. One per mile is enough to draw the
     route and to find nearby stations, and it keeps the response small.
     """
-    steps = miles_between(
-        points[:-1, 0], points[:-1, 1], points[1:, 0], points[1:, 1]
-    )
+    steps = miles_between(points[:-1, 0], points[:-1, 1], points[1:, 0], points[1:, 1])
     miles = np.concatenate([[0.0], np.cumsum(steps)])
     if miles[-1] > 0:
         miles *= distance_miles / miles[-1]  # match OSRM's own total

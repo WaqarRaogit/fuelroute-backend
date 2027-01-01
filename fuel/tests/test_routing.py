@@ -53,7 +53,7 @@ class RoutingTests(SimpleTestCase):
                 get_route(START, FINISH)
         self.assertEqual(call.call_count, 2)
 
-    def test_failures(self, call):
+    def test_bad_replies_raise_our_own_errors(self, call):
         cases = [
             (requests.Timeout(), ExternalServiceTimeout),
             (requests.ConnectionError(), ExternalServiceError),

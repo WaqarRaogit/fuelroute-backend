@@ -68,18 +68,19 @@ FUEL_PRICES_CSV = BASE_DIR / "data" / "fuel-prices-for-be-assessment.csv"
 
 VEHICLE_RANGE_MILES = 500
 VEHICLE_MPG = 10
+VEHICLE_TANK_GALLONS = VEHICLE_RANGE_MILES // VEHICLE_MPG
 
 # Dollars. Stands for the time and trouble of one stop. It is used only to
 # choose between plans, and is never included in total_fuel_cost.
 STOP_INCONVENIENCE_COST = 5.0
 
-# How far from the route a station may be. The second value is tried only when
-# the first one leaves a gap that is too long to drive.
-SEARCH_WIDTHS_MILES = (10, 25)
+# How far from the route a station may be. The wider corridor is tried only when
+# the narrower one has no workable plan.
+CORRIDOR_WIDTHS_MILES = (10, 25)
 
 # Without starting_fuel_gallons, the first stop is the cheapest station in this
 # many miles of the route. If there is none, it is the first one further along.
-START_WINDOW_MILES = 25
+FIRST_STOP_WINDOW_MILES = 25
 
 OSRM_URL = os.environ.get("OSRM_URL", "https://router.project-osrm.org")
 NOMINATIM_URL = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org")

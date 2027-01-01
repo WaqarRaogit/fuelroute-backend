@@ -31,7 +31,9 @@ class LoadStationsTests(TestCase):
 
     def test_canadian_rows_are_removed(self):
         self.load("1,A,I-80,Chicago,IL,1,3.00", "2,B,HWY 1,Toronto,ON,1,3.00")
-        self.assertEqual(list(FuelStation.objects.values_list("opis_id", flat=True)), [1])
+        self.assertEqual(
+            list(FuelStation.objects.values_list("opis_id", flat=True)), [1]
+        )
 
     def test_extra_spaces_are_removed(self):
         self.load("1,A,I-80,  Big    Cabin  , OK ,1, 3.00 ")
@@ -49,7 +51,9 @@ class LoadStationsTests(TestCase):
             "x,Bad ID,I-80,Chicago,IL,1,3.00",
             "7,Short row,I-80,Chicago,IL",
         )
-        self.assertEqual(list(FuelStation.objects.values_list("opis_id", flat=True)), [1])
+        self.assertEqual(
+            list(FuelStation.objects.values_list("opis_id", flat=True)), [1]
+        )
         self.assertIn("Rows with a bad ID or price: 7", output)
 
     def test_a_file_with_no_usable_rows_keeps_the_old_stations(self):

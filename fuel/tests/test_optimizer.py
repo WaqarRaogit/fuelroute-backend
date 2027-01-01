@@ -59,24 +59,23 @@ class OptimizerTests(SimpleTestCase):
         self.assertEqual(run([(0, 3.0)], 0), [])
 
 
+def cheapest_by_brute_force(stations, trip, stop_cost, tank, free_miles=0):
+    """Try every possible set of stops. Only usable on small made-up routes."""
+    best = float("inf")
+    for size in range(1, len(stations) + 1):
+        for stops in itertools.combinations(stations, size):
+            total = stop_cost * size
+            # Each mile uses the cheapest fuel bought within range behind it.
+            # The first free_miles are driven on the starting fuel.
+            for mile in range(free_miles, trip):
+                prices = [price for at, price in stops if mile - tank < at <= mile]
+                total += min(prices, default=float("inf")) / 10
+            best = min(best, total)
+    return best
+
+
 class BruteForceComparisonTests(SimpleTestCase):
-    """Compare with a slow method that tries every possible set of stops."""
-
     RANGE = 100
-
-    def cheapest_by_brute_force(self, stations, trip, stop_cost, free_miles=None):
-        best = float("inf")
-        for size in range(1, len(stations) + 1):
-            for stops in itertools.combinations(stations, size):
-                total = stop_cost * size
-                # Each mile uses the cheapest fuel bought within range behind it.
-                for mile in range(trip):
-                    if free_miles is not None and mile < free_miles:
-                        continue  # driven on the starting fuel
-                    prices = [p for at, p in stops if mile - self.RANGE < at <= mile]
-                    total += min(prices, default=float("inf")) / 10
-                best = min(best, total)
-        return best
 
     def test_matches_brute_force_on_random_routes(self):
         random.seed(7)
@@ -89,7 +88,7 @@ class BruteForceComparisonTests(SimpleTestCase):
             ]
             stations.sort()
             stop_cost = random.choice([0, 1, 5])
-            expected = self.cheapest_by_brute_force(stations, trip, stop_cost)
+            expected = cheapest_by_brute_force(stations, trip, stop_cost, self.RANGE)
             candidates = [Candidate(mile, price) for mile, price in stations]
             try:
                 # choose_stops holds one mile back, so give it that mile.
@@ -157,7 +156,6 @@ class StartingFuelTests(SimpleTestCase):
 
     def test_matches_brute_force(self):
         random.seed(5)
-        brute = BruteForceComparisonTests()
         compared = 0
         for _ in range(150):
             trip, fuel = random.randint(120, 350), random.randint(1, 100)
@@ -167,8 +165,8 @@ class StartingFuelTests(SimpleTestCase):
             if stations[0][0] > fuel or trip <= fuel:
                 continue
             stop_cost = random.choice([0, 1, 5])
-            expected = brute.cheapest_by_brute_force(
-                stations, trip, stop_cost, free_miles=fuel
+            expected = cheapest_by_brute_force(
+                stations, trip, stop_cost, tank=100, free_miles=fuel
             )
             candidates = [Candidate(mile, price) for mile, price in stations]
             try:

@@ -1,6 +1,5 @@
 """Finds the fuel stations that are close to a route."""
 
-from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -14,12 +13,6 @@ from .optimizer import Candidate
 COARSE_STEP_MILES = 25
 
 
-@dataclass(frozen=True)
-class NearbyStation:
-    station: FuelStation
-    distance_from_route_miles: float
-
-
 @lru_cache(maxsize=1)
 def _all_stations():
     """Read every station once and keep it in memory until the server restarts."""
@@ -29,9 +22,9 @@ def _all_stations():
     return stations, np.array([(s.latitude, s.longitude) for s in stations])
 
 
-def find_candidates(route, width_miles):
+def find_stations_in_corridor(route, width_miles):
     """
-    Return the stations within width_miles of the route.
+    Return a Candidate for each station within width_miles of the route.
 
     No station outside that corridor is ever returned. Distances are measured to
     each station's city, so they are approximate.
@@ -51,18 +44,18 @@ def find_candidates(route, width_miles):
     nearest_point = distances.argmin(axis=1)
     nearest_miles = distances.min(axis=1)
 
-    candidates = []
-    for index, point, miles in zip(close, nearest_point, nearest_miles):
-        if miles <= width_miles:
-            nearby = NearbyStation(stations[index], float(miles))
-            candidates.append(
-                Candidate(float(route.miles[point]), nearby.station.price, nearby)
-            )
-    return candidates
+    return [
+        Candidate(
+            route_mile=float(route.miles[point]),
+            price=stations[index].price,
+            station=stations[index],
+            distance_from_route_miles=float(miles),
+        )
+        for index, point, miles in zip(close, nearest_point, nearest_miles)
+        if miles <= width_miles
+    ]
 
 
 def _distances(stations, points):
     """Distance from every station (rows) to every route point (columns)."""
-    return miles_between(
-        stations[:, :1], stations[:, 1:], points[:, 0], points[:, 1]
-    )
+    return miles_between(stations[:, :1], stations[:, 1:], points[:, 0], points[:, 1])
