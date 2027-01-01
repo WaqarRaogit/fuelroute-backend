@@ -11,6 +11,7 @@ from collections import defaultdict
 from functools import lru_cache
 from statistics import median
 
+import numpy as np
 import zipcodes
 
 STATES = {
@@ -57,9 +58,10 @@ def _load():
     return by_zip, {**other_names, **main_names}
 
 
+@lru_cache(maxsize=1)
 def zip_points():
     """Every ZIP code position, used to check that a point is in the USA."""
-    return list(_load()[0].values())
+    return np.array(list(_load()[0].values()))
 
 
 def find_zip(zip_code):
